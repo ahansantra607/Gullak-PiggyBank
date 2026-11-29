@@ -682,22 +682,27 @@ public class MainActivity extends Activity {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
             waitingForInstallPermission = true;
-            Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:" + getPackageName()));
-            startActivity(settings);
+            try {
+                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+                startActivity(settings);
+            } catch (Exception error) {
+                waitingForInstallPermission = false;
+                Toast.makeText(this, "Could not open Android's install permission settings.", Toast.LENGTH_LONG).show();
+            }
             return;
         }
         try {
             Uri apkUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", downloadedUpdateApk);
-            // Dedicated APK installation action and explicit URI grant.
-            Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-            install.setData(apkUri);
-            install.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+            // Use Android's standard APK viewer/install handoff. Do not request a
+            // result from the installer; OEM installers often do not support it.
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(apkUri, "application/vnd.android.package-archive");
             install.setClipData(ClipData.newUri(getContentResolver(), "Gullak update", apkUri));
             install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivityForResult(install, REQUEST_INSTALL_APK);
+            startActivity(install);
         } catch (Exception error) {
-            Toast.makeText(this, "Android could not open the installer. The downloaded update is kept temporarily.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Android could not open the installer. The verified update is kept so you can retry.", Toast.LENGTH_LONG).show();
         }
     }
 
