@@ -423,7 +423,30 @@
         await openFamily(f, fk, m.id); G.toast('🔑 New PIN saved. Welcome back!'); G.go('sup');
       }
     }),
-    after: () => { // keep typed values across the "Checking…" re-render
+    after: () => {
+      ['#np1', '#np2'].forEach(sel => {
+        const pin = G.$(sel);
+        if (!pin) return;
+        const digits = value => String(value ?? '').replace(/\\D/g, '').slice(0, 6);
+        pin.addEventListener('keydown', e => {
+          if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+          if (!/^[0-9]$/.test(e.key)) e.preventDefault();
+        });
+        pin.addEventListener('beforeinput', e => {
+          if (e.data != null && /\\D/.test(e.data) && e.inputType && e.inputType.startsWith('insert')) e.preventDefault();
+        });
+        pin.addEventListener('paste', e => {
+          e.preventDefault();
+          const clip = digits((e.clipboardData || window.clipboardData).getData('text'));
+          const st = pin.selectionStart ?? pin.value.length, en = pin.selectionEnd ?? st;
+          pin.value = digits(pin.value.slice(0, st) + clip + pin.value.slice(en));
+          pin.dispatchEvent(new Event('input', {bubbles:true}));
+        });
+        pin.addEventListener('drop', e => e.preventDefault());
+        pin.addEventListener('input', () => { const clean = digits(pin.value); if (pin.value !== clean) pin.value = clean; });
+        pin.addEventListener('compositionend', () => { pin.value = digits(pin.value); });
+      });
+ // keep typed values across the "Checking…" re-render
       const rc = G.$('#rc'); if (rc) rc.addEventListener('input', () => { rec._rc = rc.value; });
       const ins = G.$$('[id^=ra]'); if (ins.length) { rec._ans = ins.map(i => i.value); ins.forEach((i, n) => i.addEventListener('input', () => { rec._ans[n] = i.value; })); }
     }
