@@ -1,0 +1,5 @@
+Gullak v3.2.4 — Android Updater Fix
+
+This release fixes the Android APK installer handoff. The updater now opens the APK through Android's standard package-archive viewer/install flow instead of requesting an installer activity result, which can fail on some Android devices.
+
+The verified APK is retained for retry if Android cannot launch the installer.
