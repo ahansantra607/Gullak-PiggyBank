@@ -5,6 +5,7 @@ import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.content.Intent;
+import android.content.ClipData;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -688,9 +689,12 @@ public class MainActivity extends Activity {
         }
         try {
             Uri apkUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", downloadedUpdateApk);
-            Intent install = new Intent(Intent.ACTION_VIEW);
-            install.setDataAndType(apkUri, "application/vnd.android.package-archive");
-            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            // Dedicated APK installation action and explicit URI grant.
+            Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+            install.setData(apkUri);
+            install.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+            install.setClipData(ClipData.newUri(getContentResolver(), "Gullak update", apkUri));
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(install, REQUEST_INSTALL_APK);
         } catch (Exception error) {
             Toast.makeText(this, "Android could not open the installer. The downloaded update is kept temporarily.", Toast.LENGTH_LONG).show();
@@ -721,7 +725,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_INSTALL_APK) {
-            if (downloadedUpdateApk != null) { downloadedUpdateApk.delete(); downloadedUpdateApk = null; }
+            // Keep the verified APK if installation was cancelled/rejected for retry.
+            if (resultCode == RESULT_OK && downloadedUpdateApk != null) {
+                downloadedUpdateApk.delete();
+                downloadedUpdateApk = null;
+            }
             return;
         }
         if (requestCode == REQUEST_FILE_CHOOSER) {
