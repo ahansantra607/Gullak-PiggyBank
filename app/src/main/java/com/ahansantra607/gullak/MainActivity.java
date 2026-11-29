@@ -1,10 +1,6 @@
 package com.ahansantra607.gullak;
 
 import android.app.Activity;
-import android.app.DownloadManager;
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.IntentFilter;
 import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
@@ -22,7 +18,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.Environment;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -88,9 +83,6 @@ public class MainActivity extends Activity {
     private String pendingUpdateSha256 = "";
     private File downloadedUpdateApk;
     private boolean waitingForInstallPermission;
-    private boolean waitingToStartUpdateDownload;
-    private long updateDownloadId = -1;
-    private BroadcastReceiver updateDownloadReceiver;
     private static final long INACTIVITY_LOCK_MS = 7 * 60 * 1000L;
     private final Handler inactivityHandler = new Handler(Looper.getMainLooper());
     private final Runnable inactivityLock = () -> {
@@ -617,88 +609,52 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "The update download is unavailable.", Toast.LENGTH_LONG).show();
             return;
         }
-        // Ask for install-from-unknown-sources permission before beginning the download.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
-            waitingToStartUpdateDownload = true;
+        Toast.makeText(this, "Downloading Gullak update…", Toast.LENGTH_SHORT).show();
+        executor.execute(() -> {
+            File temp = null;
             try {
-                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getPackageName()));
-                startActivity(settings);
+                URL url = new URL(pendingUpdateApkUrl);
+                HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(30000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", "Gullak-Android-Updater");
+                int status = connection.getResponseCode();
+                if (status != HttpURLConnection.HTTP_OK) throw new IllegalStateException("GitHub download failed (" + status + ").");
+                File folder = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Gullak");
+                if (!folder.exists() && !folder.mkdirs()) throw new IllegalStateException("Could not create Downloads/Gullak folder.");
+                temp = new File(folder, "Gullak-" + pendingUpdateVersion + ".apk");
+                long total = 0;
+                try (InputStream in = connection.getInputStream(); FileOutputStream out = new FileOutputStream(temp)) {
+                    byte[] buffer = new byte[32768]; int count;
+                    while ((count = in.read(buffer)) != -1) {
+                        total += count;
+                        if (total > 150L * 1024L * 1024L) throw new IllegalStateException("The update file is unexpectedly large.");
+                        out.write(buffer, 0, count);
+                    }
+                    out.getFD().sync();
+                } finally { connection.disconnect(); }
+                if (total < 10000) throw new IllegalStateException("The update file is incomplete.");
+                if (pendingUpdateSha256 != null && pendingUpdateSha256.matches("(?i)[a-f0-9]{64}")) {
+                    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                    try (InputStream in = new java.io.FileInputStream(temp)) {
+                        byte[] buf = new byte[32768]; int n;
+                        while ((n = in.read(buf)) != -1) digest.update(buf, 0, n);
+                    }
+                    StringBuilder actual = new StringBuilder();
+                    for (byte b : digest.digest()) actual.append(String.format(Locale.US, "%02x", b & 0xff));
+                    if (!actual.toString().equalsIgnoreCase(pendingUpdateSha256)) throw new IllegalStateException("Update checksum mismatch.");
+                }
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, "Update saved in Downloads/Gullak. Nothing else opened.", Toast.LENGTH_LONG).show();
+                    if (showingUpdate && webView != null) webView.evaluateJavascript("document.getElementById('message').textContent='Downloaded. Find it in Downloads/Gullak.'", null);
+                });
             } catch (Exception error) {
-                waitingToStartUpdateDownload = false;
-                Toast.makeText(this, "Could not open install permission settings.", Toast.LENGTH_LONG).show();
+                if (temp != null && temp.exists()) temp.delete();
+                String message = error.getMessage() == null ? "Could not download the update." : error.getMessage();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show());
             }
-            return;
-        }
-        startSystemUpdateDownload();
-    }
-
-    private void startSystemUpdateDownload() {
-        try {
-            DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-            if (manager == null) throw new IllegalStateException("Android download service is unavailable.");
-            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(pendingUpdateApkUrl));
-            request.setTitle("Gullak " + pendingUpdateVersion);
-            request.setDescription("Downloading Gullak update");
-            request.setMimeType("application/vnd.android.package-archive");
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
-                "Gullak-" + pendingUpdateVersion + ".apk");
-            updateDownloadId = manager.enqueue(request);
-            registerUpdateDownloadReceiver();
-            Toast.makeText(this, "Download started. It will appear in Downloads.", Toast.LENGTH_LONG).show();
-            if (webView != null && showingUpdate) webView.evaluateJavascript(
-                "document.getElementById('message').textContent='Download started. Check your Downloads notification.'", null);
-        } catch (Exception error) {
-            Toast.makeText(this, "Could not start the system download: " +
-                (error.getMessage() == null ? "Please try again." : error.getMessage()), Toast.LENGTH_LONG).show();
-        }
-    }
-
-    private void registerUpdateDownloadReceiver() {
-        if (updateDownloadReceiver != null) return;
-        updateDownloadReceiver = new BroadcastReceiver() {
-            @Override public void onReceive(Context context, Intent intent) {
-                if (intent == null || DownloadManager.ACTION_DOWNLOAD_COMPLETE.equals(intent.getAction()) == false) return;
-                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
-                if (id != updateDownloadId) return;
-                DownloadManager manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-                if (manager == null) return;
-                DownloadManager.Query query = new DownloadManager.Query().setFilterById(id);
-                try (android.database.Cursor cursor = manager.query(query)) {
-                    if (cursor == null || !cursor.moveToFirst()) {
-                        Toast.makeText(MainActivity.this, "Download could not be checked.", Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-                    if (status != DownloadManager.STATUS_SUCCESSFUL) {
-                        int reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));
-                        Toast.makeText(MainActivity.this, "Download failed (" + reason + "). Retry from Gullak.", Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                } catch (Exception error) {
-                    Toast.makeText(MainActivity.this, "Could not check the downloaded APK.", Toast.LENGTH_LONG).show();
-                    return;
-                }
-                Uri apkUri = manager.getUriForDownloadedFile(id);
-                if (apkUri == null) {
-                    Toast.makeText(MainActivity.this, "Downloaded APK not found. Check Downloads.", Toast.LENGTH_LONG).show();
-                    return;
-                }
-                try {
-                    Intent install = new Intent(Intent.ACTION_VIEW);
-                    install.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                    install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(install);
-                } catch (Exception error) {
-                    Toast.makeText(MainActivity.this, "APK saved in Downloads, but Android could not open the installer.", Toast.LENGTH_LONG).show();
-                }
-            }
-        };
-        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(updateDownloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(updateDownloadReceiver, filter);
+        });
     }
 
     private void showPinError(String message) {
@@ -823,7 +779,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         inactivityHandler.removeCallbacks(inactivityLock);
-        if (updateDownloadReceiver != null) { try { unregisterReceiver(updateDownloadReceiver); } catch (Exception ignored) {} updateDownloadReceiver = null; }
         executor.shutdownNow();
         if (filePathCallback != null) {
             filePathCallback.onReceiveValue(null);
