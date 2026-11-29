@@ -488,8 +488,24 @@
       ['#c-p1', '#c-p2'].forEach(sel => {
         const pin = G.$(sel, root);
         if (pin) {
-          pin.addEventListener('beforeinput', e => { if (e.data && /\\D/.test(e.data)) e.preventDefault(); });
-          pin.addEventListener('input', () => { pin.value = pin.value.replace(/\\D/g, '').slice(0, 6); });
+          const digits = value => String(value ?? '').replace(/\D/g, '').slice(0, 6);
+          pin.addEventListener('keydown', e => {
+            if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+            if (!/^[0-9]$/.test(e.key)) e.preventDefault();
+          });
+          pin.addEventListener('beforeinput', e => {
+            if (e.data != null && /\D/.test(e.data) && e.inputType && e.inputType.startsWith('insert')) e.preventDefault();
+          });
+          pin.addEventListener('paste', e => {
+            e.preventDefault();
+            const clip = digits((e.clipboardData || window.clipboardData).getData('text'));
+            const st = pin.selectionStart ?? pin.value.length, en = pin.selectionEnd ?? st;
+            pin.value = digits(pin.value.slice(0, st) + clip + pin.value.slice(en));
+            pin.dispatchEvent(new Event('input', {bubbles:true}));
+          });
+          pin.addEventListener('drop', e => e.preventDefault());
+          pin.addEventListener('input', () => { const clean = digits(pin.value); if (pin.value !== clean) pin.value = clean; });
+          pin.addEventListener('compositionend', () => { pin.value = digits(pin.value); });
         }
       });
       [0, 1].forEach(i => { const s = G.$('#c-q' + i, root), a = G.$('#c-a' + i, root); if (s) s.addEventListener('change', () => { cr.q[i] = +s.value; }); if (a) a.addEventListener('input', () => { cr.a[i] = a.value; }); });
