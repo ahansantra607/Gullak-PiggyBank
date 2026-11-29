@@ -471,13 +471,13 @@ export default {
             "SELECT failed_attempts, locked_until FROM individual_login_security WHERE user_id = ?"
           ).bind(user.user_id).first<{ failed_attempts: number; locked_until: string | null }>();
           if (security?.locked_until && new Date(security.locked_until).getTime() > Date.now()) {
-            return json({ error: "This account is temporarily locked after three incorrect passwords. Try again in about one minute." }, 429);
+            return json({ error: "This account is temporarily locked after three incorrect passwords. Try again in about fifteen minutes." }, 429);
           }
         }
         if (!constantTimeEqual(calculatedHash, user.password_hash)) {
           if (accountIdentity === "individual") {
             const now = new Date();
-            const lockedUntil = new Date(now.getTime() + 60_000).toISOString();
+            const lockedUntil = new Date(now.getTime() + 15 * 60_000).toISOString();
             const result = await env.gullak_db.prepare(`
               INSERT INTO individual_login_security (user_id, failed_attempts, locked_until, updated_at)
               VALUES (?, 1, NULL, ?)
@@ -497,7 +497,7 @@ export default {
             `).bind(user.user_id, now.toISOString(), lockedUntil)
               .first<{ failed_attempts: number; locked_until: string | null }>();
             if (result?.locked_until) {
-              return json({ error: "Three incorrect passwords. This account is locked for one minute." }, 429);
+              return json({ error: "Three incorrect passwords. This account is locked for fifteen minutes." }, 429);
             }
           }
           return json({ error: "Invalid username or password." }, 401);
