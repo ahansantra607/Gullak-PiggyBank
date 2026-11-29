@@ -118,24 +118,29 @@
         if (window.GullakNative && window.GullakNative.logoutFromPin) window.GullakNative.logoutFromPin();
         else $('hint').textContent = 'Log out is available in the Gullak Android app.';
       });
-      // Block non-digits before they enter the field, and sanitize paste/autofill/input fallbacks.
+      // Filter digits while allowing paste and autofill to arrive through Android IME.
+      const pinInput = $('pin');
+      const cleanDigits = value => String(value ?? '').replace(/\\D/g, '').slice(0, 6);
+      pinInput.addEventListener('keydown', ev => {
+        if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.key.length !== 1) return;
+        if (!/^[0-9]$/.test(ev.key)) ev.preventDefault();
+      });
       pinInput.addEventListener('beforeinput', ev => {
-        if (ev.inputType === 'insertText' || ev.inputType === 'insertCompositionText') {
-          if (ev.data && /[^0-9]/.test(ev.data)) ev.preventDefault();
-        }
+        if (ev.data != null && /\\D/.test(ev.data) && ev.inputType && ev.inputType.startsWith('insert')) ev.preventDefault();
       });
       pinInput.addEventListener('paste', ev => {
         ev.preventDefault();
-        const pasted = (ev.clipboardData || window.clipboardData).getData('text').replace(/[^0-9]/g, '');
-        const start = pinInput.selectionStart ?? pinInput.value.length;
-        const end = pinInput.selectionEnd ?? start;
-        pinInput.value = (pinInput.value.slice(0, start) + pasted + pinInput.value.slice(end)).slice(0, 6);
-        pinInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const clip = cleanDigits((ev.clipboardData || window.clipboardData).getData('text'));
+        const st = pinInput.selectionStart ?? pinInput.value.length, en = pinInput.selectionEnd ?? st;
+        pinInput.value = cleanDigits(pinInput.value.slice(0, st) + clip + pinInput.value.slice(en));
+        pinInput.dispatchEvent(new Event('input', {bubbles:true}));
       });
+      pinInput.addEventListener('drop', ev => ev.preventDefault());
       pinInput.addEventListener('input', () => {
-        const clean = pinInput.value.replace(/[^0-9]/g, '').slice(0, 6);
+        const clean = cleanDigits(pinInput.value);
         if (pinInput.value !== clean) pinInput.value = clean;
       });
+      pinInput.addEventListener('compositionend', () => { pinInput.value = cleanDigits(pinInput.value); });
     })();
   </script>
 </body>
