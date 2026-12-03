@@ -1,0 +1,1 @@
+The updater now opens Android's installer after downloading and verifying the APK. Android may ask you to allow Gullak to install updates and will ask you to confirm installation.
