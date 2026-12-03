@@ -646,8 +646,9 @@ public class MainActivity extends Activity {
                     for (byte b : digest.digest()) actual.append(String.format(Locale.US, "%02x", b & 0xff));
                     if (!actual.toString().equalsIgnoreCase(pendingUpdateSha256)) throw new IllegalStateException("Update checksum mismatch.");
                 }
+                final File completedApk = temp;
                 runOnUiThread(() -> {
-                    downloadedUpdateApk = temp;
+                    downloadedUpdateApk = completedApk;
                     if (showingUpdate && webView != null) webView.evaluateJavascript("document.getElementById('message').textContent='Download complete. Opening Android installer…'", null);
                     launchDownloadedUpdateApk();
                 });
