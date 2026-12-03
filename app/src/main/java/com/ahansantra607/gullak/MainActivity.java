@@ -647,8 +647,9 @@ public class MainActivity extends Activity {
                     if (!actual.toString().equalsIgnoreCase(pendingUpdateSha256)) throw new IllegalStateException("Update checksum mismatch.");
                 }
                 runOnUiThread(() -> {
-                    Toast.makeText(MainActivity.this, "Update saved in Downloads/Gullak. Nothing else opened.", Toast.LENGTH_LONG).show();
-                    if (showingUpdate && webView != null) webView.evaluateJavascript("document.getElementById('message').textContent='Downloaded. Find it in Downloads/Gullak.'", null);
+                    downloadedUpdateApk = temp;
+                    if (showingUpdate && webView != null) webView.evaluateJavascript("document.getElementById('message').textContent='Download complete. Opening Android installer…'", null);
+                    launchDownloadedUpdateApk();
                 });
             } catch (Exception error) {
                 if (temp != null && temp.exists()) temp.delete();
@@ -656,6 +657,36 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show());
             }
         });
+    }
+
+    private void launchDownloadedUpdateApk() {
+        if (downloadedUpdateApk == null || !downloadedUpdateApk.isFile()) {
+            Toast.makeText(this, "The downloaded update file could not be found.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+            waitingForInstallPermission = true;
+            try {
+                Intent permission = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+                startActivityForResult(permission, REQUEST_INSTALL_APK);
+                Toast.makeText(this, "Allow Gullak to install updates, then return here.", Toast.LENGTH_LONG).show();
+            } catch (Exception error) {
+                waitingForInstallPermission = false;
+                Toast.makeText(this, "Enable 'Allow app installs from this source' in Android settings. The APK is saved in Downloads/Gullak.", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        try {
+            Uri apkUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", downloadedUpdateApk);
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            install.setClipData(ClipData.newUri(getContentResolver(), "Gullak update", apkUri));
+            startActivity(install);
+        } catch (Exception error) {
+            Toast.makeText(this, "The APK is saved in Downloads/Gullak, but Android could not open the installer.", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void showPinError(String message) {
@@ -669,10 +700,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == REQUEST_INSTALL_APK) {
-            // Keep the verified APK if installation was cancelled/rejected for retry.
-            if (resultCode == RESULT_OK && downloadedUpdateApk != null) {
-                downloadedUpdateApk.delete();
-                downloadedUpdateApk = null;
+            if (waitingForInstallPermission) {
+                waitingForInstallPermission = false;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && getPackageManager().canRequestPackageInstalls()) {
+                    launchDownloadedUpdateApk();
+                } else {
+                    Toast.makeText(this, "Permission not granted. The APK remains in Downloads/Gullak.", Toast.LENGTH_LONG).show();
+                }
             }
             return;
         }
